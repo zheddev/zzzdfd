@@ -1,118 +1,106 @@
-// Tracks every wallet that has ever connected, keyed by address, plus the
-// Telegram chats subscribed to push notifications. Persisted to a JSON file
-// on disk so the list survives backend restarts. Good enough for a single
-// small deployment - swap for a real database if you outgrow it.
-
+// backend/src/store.js
 const fs = require("fs");
 const path = require("path");
 
-const DATA_DIR = path.join(__dirname, "..", "data");
-const DATA_FILE = path.join(DATA_DIR, "state.json");
+const DATA_FILE = path.join(__dirname, "..", "data", "store.json");
 
-const state = {
-  // address (lowercased) -> wallet record
-  wallets: new Map(),
-  // chat ids that should receive push notifications
-  subscribers: new Set(),
-};
+function ensureDataDir() {
+  const dir = path.dirname(DATA_FILE);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+}
 
 function load() {
+  ensureDataDir();
+  if (!fs.existsSync(DATA_FILE)) {
+    return { wallets: {}, subscribers: [] };
+  }
   try {
-    const raw = fs.readFileSync(DATA_FILE, "utf8");
-    const parsed = JSON.parse(raw);
-    state.wallets = new Map(Object.entries(parsed.wallets || {}));
-    // Normalize to Number - old data may mix string ids (from env vars)
-    // and number ids (from Telegraf), which the Set would otherwise treat
-    // as distinct entries and double-send to the same chat.
-    state.subscribers = new Set((parsed.subscribers || []).map(Number));
+    return JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
   } catch (err) {
-    if (err.code !== "ENOENT") {
-      console.error("Failed to load persisted state, starting fresh:", err.message);
-    }
+    console.error("Error reading store.json, resetting:", err.message);
+    return { wallets: {}, subscribers: [] };
   }
 }
 
-function persist() {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const serializable = {
-      wallets: Object.fromEntries(state.wallets),
-      subscribers: Array.from(state.subscribers),
-    };
-    fs.writeFileSync(DATA_FILE, JSON.stringify(serializable, null, 2));
-  } catch (err) {
-    console.error("Failed to persist state to disk:", err.message);
-  }
+function save(data) {
+  ensureDataDir();
+  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
-load();
+// --- Subscriber Management (Required by bot.js) ---
 
-function upsertWallet(address, patch) {
-  const key = address.toLowerCase();
-  const existing = state.wallets.get(key);
-  const now = new Date().toISOString();
-
-  const record = {
-    address,
-    chainId: null,
-    connector: null,
-    status: "connected",
-    firstConnectedAt: now,
-    ...existing,
-    ...patch,
-    updatedAt: now,
-  };
-
-  state.wallets.set(key, record);
-  persist();
-  return record;
-}
-
-function markDisconnected(address) {
-  const key = address.toLowerCase();
-  const existing = state.wallets.get(key);
-  if (!existing) return null;
-
-  const record = {
-    ...existing,
-    status: "disconnected",
-    updatedAt: new Date().toISOString(),
-  };
-  state.wallets.set(key, record);
-  persist();
-  return record;
-}
-
-function getWallet(address) {
-  return state.wallets.get(address.toLowerCase()) || null;
-}
-
-function getAllWallets() {
-  return Array.from(state.wallets.values()).sort(
-    (a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)
-  );
+function getSubscribers() {
+  const data = load();
+  return (data.subscribers || []).map(String); // Ensure all are strings
 }
 
 function addSubscriber(chatId) {
-  state.subscribers.add(Number(chatId));
-  persist();
+  const data = load();
+  if (!data.subscribers) data.subscribers = [];
+  const chatIdStr = String(chatId);
+  if (!data.subscribers.includes(chatIdStr)) {
+    data.subscribers.push(chatIdStr);
+    save(data);
+    console.log(`✅ Added Telegram subscriber: ${chatIdStr}`);
+  }
 }
 
 function removeSubscriber(chatId) {
-  state.subscribers.delete(Number(chatId));
-  persist();
+  const data = load();
+  if (!data.subscribers) return;
+  const chatIdStr = String(chatId);
+  const index = data.subscribers.indexOf(chatIdStr);
+  if (index !== -1) {
+    data.subscribers.splice(index, 1);
+    save(data);
+    console.log(`🗑️ Removed unreachable Telegram subscriber: ${chatIdStr}`);
+  }
 }
 
-function getSubscribers() {
-  return Array.from(state.subscribers);
+// --- Wallet Management ---
+
+function getAllWallets() {
+  const data = load();
+  return Object.values(data.wallets || {});
+}
+
+function getWallet(address) {
+  const data = load();
+  return data.wallets?.[address] || null;
+}
+
+function upsertWallet(address, patch) {
+  const data = load();
+  if (!data.wallets) data.wallets = {};
+  
+  const existing = data.wallets[address] || {};
+  // Preserve firstConnectedAt if it exists
+  if (!existing.firstConnectedAt && patch.status === "connected") {
+    existing.firstConnectedAt = Date.now();
+  }
+  
+  data.wallets[address] = { 
+    ...existing, 
+    address,
+    ...patch,
+    updatedAt: Date.now() 
+  };
+  save(data);
+  return data.wallets[address];
+}
+
+function markDisconnected(address) {
+  return upsertWallet(address, { status: "disconnected" });
 }
 
 module.exports = {
-  upsertWallet,
-  markDisconnected,
-  getWallet,
-  getAllWallets,
+  getSubscribers,
   addSubscriber,
   removeSubscriber,
-  getSubscribers,
+  getAllWallets,
+  getWallet,
+  upsertWallet,
+  markDisconnected,
 };

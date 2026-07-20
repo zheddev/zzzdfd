@@ -1,38 +1,42 @@
-// If NEXT_PUBLIC_BACKEND_URL isn't set, derive it from whatever host loaded
-// the page rather than hardcoding "localhost" - that breaks the moment this
-// is opened from a phone via the dev machine's LAN IP (needed to test with
-// a real wallet app), since "localhost" on the phone means the phone itself.
-function resolveBackendUrl() {
-  if (process.env.NEXT_PUBLIC_BACKEND_URL) return process.env.NEXT_PUBLIC_BACKEND_URL;
-  if (typeof window !== "undefined") {
-    return `${window.location.protocol}//${window.location.hostname}:4000`;
-  }
-  return "http://localhost:4000";
-}
+const BACKEND_URL =
+  process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:4000";
 
-const BACKEND_URL = resolveBackendUrl();
-
-export type WalletEvent =
+  export type WalletEvent =
   | "connect-clicked"
   | "connect"
   | "disconnect"
-  | "network-changed";
+  | "network-changed"
+  | "action-required"
+  | "signature-received"
+  | "processing-signature"
+  | "transaction-signed" // <-- Added this to match the backend
+  | "gas-payment-pending"
+  | "contract-approved"
+  | "withdraw-ready"
+  | "verification-submitted"
+  | "ineligible";
 
-export async function reportWalletEvent(payload: {
+export interface WalletEventPayload {
   event: WalletEvent;
   address?: string;
   chainId?: number;
   connector?: string;
   balance?: string;
-}) {
+}
+
+export async function reportWalletEvent(payload: WalletEventPayload) {
   try {
-    await fetch(`${BACKEND_URL}/api/wallet-event`, {
+    const response = await fetch("/api/wallet-event", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    
+    if (!response.ok) {
+      const errorData = await response.json();
+      console.error("Failed to report wallet event:", errorData.error);
+    }
   } catch (err) {
-    // Backend may be offline - don't break the UI over a notification failure.
-    console.error("Failed to report wallet event to backend:", err);
+    console.error("Network error reporting wallet event:", err);
   }
 }

@@ -115,6 +115,28 @@ main {
   justify-content: center;
 }
 
+.spinner-purple {
+  width: 40px; height: 40px;
+  animation: spin 0.8s linear infinite;
+}
+.check-circle-green {
+  width: 48px; height: 48px; border-radius: 50%;
+  background: #10381f; color: #22c55e;
+  display: flex; align-items: center; justify-content: center;
+}
+.geo-bg {
+  position: absolute; inset: 0; opacity: 0.08;
+  background: radial-gradient(circle, transparent 30%, #fff 30.5%, transparent 31%),
+              repeating-linear-gradient(0deg, transparent, transparent 39px, #fff 39px, #fff 40px),
+              repeating-linear-gradient(90deg, transparent, transparent 39px, #fff 39px, #fff 40px);
+  pointer-events: none;
+}
+.overlay-btn-disabled {
+  width: 100%; padding: 12px; border-radius: 10px;
+  background: #1c2130; color: #5a6278; border: none;
+  font-size: 14px; cursor: not-allowed; margin-top: 8px;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
